@@ -248,8 +248,10 @@
   transition: opacity 0.25s ease;
 }
 
-.read-content.is-turning-next::after,
-.read-content.is-turning-prev::after {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-next::after,
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-prev::after {
   opacity: 1;
 }
 
@@ -263,11 +265,13 @@
   );
 }
 
-.read-content.is-turning-next {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-next {
   transform-origin: right center;
 }
 
-.read-content.is-turning-prev {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-prev {
   transform-origin: left center;
 }
 
@@ -344,12 +348,128 @@
   }
 }
 
-.read-content.is-turning-next {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-next {
   animation: page-turn-next 360ms ease-in-out;
 }
 
-.read-content.is-turning-prev {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-prev {
   animation: page-turn-prev 360ms ease-in-out;
+}
+
+@keyframes page-slide-next {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  70% {
+    transform: translateX(-52px);
+    opacity: 0.18;
+  }
+}
+
+@keyframes page-slide-prev {
+  0%, 100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  70% {
+    transform: translateX(52px);
+    opacity: 0.18;
+  }
+}
+
+@keyframes page-soft-fade {
+  0%, 100% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  70% {
+    opacity: 0.12;
+    filter: blur(1.5px);
+  }
+}
+
+@keyframes page-gentle-zoom-next {
+  0%, 100% {
+    transform: scale3d(1, 1, 1);
+    opacity: 1;
+  }
+  70% {
+    transform: scale3d(0.92, 0.92, 1);
+    opacity: 0.2;
+  }
+}
+
+@keyframes page-gentle-zoom-prev {
+  0%, 100% {
+    transform: scale3d(1, 1, 1);
+    opacity: 1;
+  }
+  70% {
+    transform: scale3d(1.06, 1.06, 1);
+    opacity: 0.2;
+  }
+}
+
+@keyframes page-lift-next {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  70% {
+    transform: translateY(-36px);
+    opacity: 0.16;
+  }
+}
+
+@keyframes page-lift-prev {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  70% {
+    transform: translateY(36px);
+    opacity: 0.16;
+  }
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='slide'].is-turning-next {
+  animation: page-slide-next 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='slide'].is-turning-prev {
+  animation: page-slide-prev 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='fade'].is-turning-next,
+[data-animations='on']
+  .read-content[data-page-turn-animation='fade'].is-turning-prev {
+  animation: page-soft-fade 360ms ease-in-out;
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='zoom'].is-turning-next {
+  animation: page-gentle-zoom-next 360ms ease-in-out;
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='zoom'].is-turning-prev {
+  animation: page-gentle-zoom-prev 360ms ease-in-out;
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='lift'].is-turning-next {
+  animation: page-lift-next 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-animations='on']
+  .read-content[data-page-turn-animation='lift'].is-turning-prev {
+  animation: page-lift-prev 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-animations='on'] .read-content.is-switching-translation {
@@ -398,11 +518,13 @@
   }
 }
 
-.read-content.is-turning-next::before {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-next::before {
   animation: corner-highlight-next 360ms ease-in-out forwards;
 }
 
-.read-content.is-turning-prev::before {
+[data-animations='on']
+  .read-content[data-page-turn-animation='classic'].is-turning-prev::before {
   transform-origin: left center;
   animation: corner-highlight-prev 360ms ease-in-out forwards;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0));

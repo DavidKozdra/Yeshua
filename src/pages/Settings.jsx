@@ -38,6 +38,7 @@ import {
   normalizeCustomTheme,
 } from '../utils/theme';
 import { TTS_RATE_OPTIONS } from '../utils/audioSettings';
+import { PAGE_TURN_ANIMATION_OPTIONS } from '../utils/pageTurnAnimations';
 import {
   installOfflineVoice,
   isOfflineTextToSpeechSupported,
@@ -1101,6 +1102,31 @@ export default function Settings() {
                 <option value={2.0}>Spacious (2.0)</option>
               </select>
             </div>
+
+            <div className="setting-divider" />
+
+            <div className="setting-row">
+              <div className="setting-label">
+                <BookOpen size={18} />
+                <span>Page Turn Animation</span>
+              </div>
+              <select
+                value={settings.pageTurnAnimation}
+                aria-label="Page turn animation"
+                disabled={!settings.enableAnimations}
+                onChange={(e) => update('pageTurnAnimation', e.target.value)}
+              >
+                {PAGE_TURN_ANIMATION_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <p className="settings-help">
+              Used when moving to the previous or next chapter. Classic Page Turn is the default.
+            </p>
 
             <div className="setting-divider" />
 

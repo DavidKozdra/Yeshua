@@ -44,6 +44,7 @@ import {
   getPreviousBibleChapter,
 } from '../utils/bibleNavigation';
 import { getWordsOfChristSegments } from '../utils/redLetters';
+import { normalizePageTurnAnimation } from '../utils/pageTurnAnimations';
 import { dispatchAppToast } from '../utils/appToasts';
 import { getExternalNavigationProps } from '../utils/externalLinks';
 import {
@@ -423,6 +424,14 @@ export default function Read() {
       window.clearTimeout(transitionTimerRef.current);
     }
 
+    const animationsEnabled =
+      settings.enableAnimations &&
+      (typeof document === 'undefined' || document.documentElement.dataset.animations !== 'off');
+    if (!animationsEnabled) {
+      navigateFn();
+      return;
+    }
+
     setChapterTransition({ direction, animating: true });
     transitionTimerRef.current = window.setTimeout(() => {
       transitionTimerRef.current = null;
@@ -431,7 +440,7 @@ export default function Read() {
         setChapterTransition({ direction: null, animating: false });
       }
     }, 220);
-  }, []);
+  }, [settings.enableAnimations]);
 
   const previousChapterTarget = getPreviousBibleChapter(bookId, chapter);
   const nextChapterTarget = getNextBibleChapter(bookId, chapter);
@@ -1006,8 +1015,9 @@ export default function Read() {
                 key={ch}
                 className={`chapter-btn ${ch === chapter ? 'active' : ''}`}
                 onClick={() => {
-                  goTo(bookId, ch);
                   setShowChapterSelector(false);
+                  if (ch === chapter) return;
+                  navigateWithTransition(ch > chapter ? 'next' : 'prev', () => goTo(bookId, ch));
                 }}
               >
                 {ch}
@@ -1022,6 +1032,7 @@ export default function Read() {
         className={`read-content${chapterTransition.animating ? ` is-turning-${chapterTransition.direction}` : ''}${
           translationFeedbackActive ? ' is-switching-translation' : ''
         }`}
+        data-page-turn-animation={normalizePageTurnAnimation(settings.pageTurnAnimation)}
         ref={contentRef}
         onTouchStart={handleContentTouchStart}
         onTouchEnd={handleContentTouchEnd}

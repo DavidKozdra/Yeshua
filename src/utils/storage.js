@@ -28,6 +28,10 @@ import {
   DEFAULT_WORDS_OF_CHRIST_COLOR,
   sanitizeWordsOfChristColor,
 } from './wordsOfChrist';
+import {
+  DEFAULT_PAGE_TURN_ANIMATION,
+  normalizePageTurnAnimation,
+} from './pageTurnAnimations';
 
 const SETTINGS_KEY = 'yeshua-settings';
 const LAST_READ_KEY = 'yeshua-last-read';
@@ -46,6 +50,7 @@ const defaults = {
   theme: DEFAULT_THEME,
   defaultTranslation: DEFAULT_TRANSLATION_ID,
   enableAnimations: true,
+  pageTurnAnimation: DEFAULT_PAGE_TURN_ANIMATION,
   enhancedFocusIndicators: true,
   underlineLinks: false,
   largeTouchTargets: false,
@@ -192,6 +197,7 @@ function normalizeSettings(parsedSettings = {}) {
     theme,
     defaultTranslation,
     colorVisionMode: normalizeColorVisionMode(parsedSettings.colorVisionMode),
+    pageTurnAnimation: normalizePageTurnAnimation(parsedSettings.pageTurnAnimation),
     holyDayReminderLeadDays: normalizeHolyDayReminderLeadDays(parsedSettings.holyDayReminderLeadDays),
     holyDayPreferences: normalizeHolyDayPreferences(parsedSettings.holyDayPreferences),
     textToSpeechRate: normalizeTextToSpeechRate(parsedSettings.textToSpeechRate),
@@ -240,6 +246,7 @@ export function saveSettings(settings) {
         ? settings.theme
         : DEFAULT_THEME,
     colorVisionMode: normalizeColorVisionMode(settings.colorVisionMode),
+    pageTurnAnimation: normalizePageTurnAnimation(settings.pageTurnAnimation),
     holyDayReminderLeadDays: normalizeHolyDayReminderLeadDays(settings.holyDayReminderLeadDays),
     holyDayPreferences: normalizeHolyDayPreferences(settings.holyDayPreferences),
     textToSpeechRate: normalizeTextToSpeechRate(settings.textToSpeechRate),
