@@ -433,19 +433,24 @@ export default function Read() {
     }, 220);
   }, []);
 
+  const previousChapterTarget = getPreviousBibleChapter(bookId, chapter);
+  const nextChapterTarget = getNextBibleChapter(bookId, chapter);
+
   const prevChapter = useCallback(function prevChapter() {
-    const target = getPreviousBibleChapter(bookId, chapter);
-    if (target) {
-      navigateWithTransition('prev', () => goTo(target.bookId, target.chapter));
+    if (previousChapterTarget) {
+      navigateWithTransition('prev', () =>
+        goTo(previousChapterTarget.bookId, previousChapterTarget.chapter)
+      );
     }
-  }, [bookId, chapter, navigateWithTransition, goTo]);
+  }, [previousChapterTarget, navigateWithTransition, goTo]);
 
   const nextChapter = useCallback(function nextChapter() {
-    const target = getNextBibleChapter(bookId, chapter);
-    if (target) {
-      navigateWithTransition('next', () => goTo(target.bookId, target.chapter));
+    if (nextChapterTarget) {
+      navigateWithTransition('next', () =>
+        goTo(nextChapterTarget.bookId, nextChapterTarget.chapter)
+      );
     }
-  }, [bookId, chapter, navigateWithTransition, goTo]);
+  }, [nextChapterTarget, navigateWithTransition, goTo]);
 
   const handleContentTouchStart = useCallback(function handleContentTouchStart(event) {
     if (
@@ -1172,13 +1177,23 @@ export default function Read() {
         )}
 
         {/* Chapter navigation */}
-        {offlineState.ready && !error && (
+        {!error && (
           <nav className="chapter-nav" aria-label="Chapter navigation">
-            <button className="btn btn-outline" onClick={prevChapter} aria-label="Previous chapter">
+            <button
+              className="btn btn-outline"
+              onClick={prevChapter}
+              aria-label="Previous chapter"
+              disabled={!previousChapterTarget}
+            >
               <ChevronLeft size={18} aria-hidden="true" />
               Previous
             </button>
-            <button className="btn btn-outline" onClick={nextChapter} aria-label="Next chapter">
+            <button
+              className="btn btn-outline"
+              onClick={nextChapter}
+              aria-label="Next chapter"
+              disabled={!nextChapterTarget}
+            >
               Next
               <ChevronRight size={18} aria-hidden="true" />
             </button>

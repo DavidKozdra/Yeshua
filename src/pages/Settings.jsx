@@ -247,7 +247,12 @@ export default function Settings() {
     previewTranslationId && supportsPreciseWordsOfChrist(previewTranslationId);
   const previewHasWordsOfChristVerse =
     selectedPreviewVerse &&
-    hasWordsOfChristVerse(previewBookId, previewChapter, selectedPreviewVerse.verse);
+    hasWordsOfChristVerse(
+      previewBookId,
+      previewChapter,
+      selectedPreviewVerse.verse,
+      previewSupportsPreciseWordsOfChrist ? previewTranslationId : 'kjv'
+    );
 
   const holidayDayLabels = useMemo(() => {
     if (!settings.enableHolyDayAwareness) {
@@ -1146,7 +1151,7 @@ export default function Settings() {
             </div>
 
             <p className="settings-help">
-              KJV uses word-level red-letter data for precise Christ-word highlighting.
+              KJV and the WEB editions use edition-matched, word-level red-letter data.
             </p>
 
             <div className="setting-row">
@@ -1434,7 +1439,7 @@ export default function Settings() {
                 !settings.useVerseRedLetterFallback &&
                 !previewSupportsPreciseWordsOfChrist && (
                 <span className="settings-help">
-                  Red-letter preview is available when the preview translation is KJV.
+                  Precise red letters are currently available for KJV and the WEB editions.
                 </span>
               )}
               {settings.showWordsOfChristInRed &&
