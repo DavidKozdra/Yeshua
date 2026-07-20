@@ -23,7 +23,7 @@ import {
 import { DEFAULT_TRANSLATION_ID } from './translationConfig';
 import { getTranslationById } from './bibleData';
 import { HOLY_DAY_OPTIONS } from './holyDays';
-import { TTS_RATE_OPTIONS } from './tts';
+import { TTS_RATE_OPTIONS } from './audioSettings';
 import {
   DEFAULT_WORDS_OF_CHRIST_COLOR,
   sanitizeWordsOfChristColor,

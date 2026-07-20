@@ -13,7 +13,10 @@ import {
   getNextBibleChapter,
   getPreviousBibleChapter,
 } from '../utils/bibleNavigation';
-import { isTextToSpeechSupported, speakChapter } from '../utils/tts';
+import {
+  isOfflineTextToSpeechSupported,
+  speakChapterOffline,
+} from '../utils/offlineTts';
 import { useAppSettings } from '../hooks/useAppSettings';
 
 const ReadAloudContext = createContext(null);
@@ -27,6 +30,7 @@ const IDLE_STATE = {
   chapter: null,
   verse: null,
   continuous: true,
+  offlineProgress: null,
   error: '',
 };
 
@@ -114,11 +118,11 @@ export function ReadAloudProvider({ children }) {
   }, []);
 
   const playTarget = useCallback(async function playTarget(target, options = {}) {
-    if (!isTextToSpeechSupported()) {
+    if (!isOfflineTextToSpeechSupported()) {
       setState({
         ...IDLE_STATE,
         status: 'error',
-        error: 'Text to speech is not available in this browser.',
+        error: 'Offline audio is not available in this browser.',
       });
       return false;
     }
@@ -149,6 +153,7 @@ export function ReadAloudProvider({ children }) {
       chapter: target.chapter,
       verse: startVerse,
       continuous,
+      offlineProgress: null,
       error: '',
     };
     setState(nextState);
@@ -192,7 +197,7 @@ export function ReadAloudProvider({ children }) {
       }
 
       const activeSettings = settingsRef.current;
-      const controller = speakChapter({
+      const controller = speakChapterOffline({
         bookName: book.name,
         chapter: target.chapter,
         translationLabel: translation.abbreviation,
@@ -200,12 +205,22 @@ export function ReadAloudProvider({ children }) {
         rate: activeSettings.textToSpeechRate,
         announceChapterNumbers: activeSettings.announceChapterNumbers,
         announceVerseNumbers: activeSettings.announceVerseNumbers,
-        voiceUri: activeSettings.textToSpeechVoice,
         volume,
+        onProgress: (progress) => {
+          const loaded = Number(progress?.loaded);
+          const total = Number(progress?.total);
+          if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return;
+          const offlineProgress = Math.min(100, Math.round((loaded / total) * 100));
+          setState((current) => (
+            requestId === requestIdRef.current
+              ? { ...current, offlineProgress }
+              : current
+          ));
+        },
         onVerseStart: (verse) => {
           setState((current) => (
             requestId === requestIdRef.current
-              ? { ...current, status: 'playing', verse, error: '' }
+              ? { ...current, status: 'playing', verse, offlineProgress: null, error: '' }
               : current
           ));
         },
@@ -272,7 +287,6 @@ export function ReadAloudProvider({ children }) {
       }
 
       controllerRef.current = controller;
-      setState((current) => ({ ...current, status: 'playing', error: '' }));
       return true;
     } catch (error) {
       if (requestId !== requestIdRef.current) return false;
@@ -368,7 +382,7 @@ export function ReadAloudProvider({ children }) {
       isPlaying: state.status === 'playing',
       isPaused: state.status === 'paused',
       isLoading: state.status === 'loading',
-      supported: isTextToSpeechSupported(),
+      supported: isOfflineTextToSpeechSupported(),
       volume,
       start: playTarget,
       pause,

@@ -35,13 +35,15 @@ function getSecurityHeaders() {
       "object-src 'none'",
       `frame-ancestors ${frameAncestorsDirective}`,
       "form-action 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      // Piper compiles its locally executed ONNX/phonemizer WebAssembly. The
+      // narrower wasm token permits compilation without enabling JS eval.
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: https:",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "connect-src 'self' https://raw.githubusercontent.com",
+      "connect-src 'self' https://raw.githubusercontent.com https://huggingface.co https://*.hf.co https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
       "manifest-src 'self'",
-      "worker-src 'self'",
+      "worker-src 'self' blob:",
       'upgrade-insecure-requests',
     ].join('; '),
     'Cross-Origin-Opener-Policy': 'same-origin',

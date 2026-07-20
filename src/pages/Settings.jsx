@@ -37,7 +37,8 @@ import {
   getActiveCustomTheme,
   normalizeCustomTheme,
 } from '../utils/theme';
-import { isTextToSpeechSupported, TTS_RATE_OPTIONS } from '../utils/tts';
+import { TTS_RATE_OPTIONS } from '../utils/audioSettings';
+import { isOfflineTextToSpeechSupported } from '../utils/offlineTts';
 import { getHolyDayWindow, HOLY_DAY_OPTIONS } from '../utils/holyDays';
 import {
   getWordsOfChristSegments,
@@ -188,13 +189,6 @@ export default function Settings() {
   const [notificationPermission, setNotificationPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
-  const [availableVoices, setAvailableVoices] = useState(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return [];
-    }
-    return window.speechSynthesis.getVoices();
-  });
-
   const translationMetaMap = new Map(downloadedTranslations.map((item) => [item.id, item]));
   const translationStatuses = AVAILABLE_TRANSLATIONS.map((translation) => ({
     translation,
@@ -214,7 +208,7 @@ export default function Settings() {
   const selectedPreviewVerse =
     previewVerses.find((item) => item.verse === previewVerse) || previewVerses[0] || null;
   const activeCustomTheme = getActiveCustomTheme(settings);
-  const textToSpeechSupported = isTextToSpeechSupported();
+  const textToSpeechSupported = isOfflineTextToSpeechSupported();
   const previewVerseSegments =
     settings.showWordsOfChristInRed && selectedPreviewVerse
       ? getWordsOfChristSegments({
@@ -231,80 +225,6 @@ export default function Settings() {
   const previewHasWordsOfChristVerse =
     selectedPreviewVerse &&
     hasWordsOfChristVerse(previewBookId, previewChapter, selectedPreviewVerse.verse);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return;
-    }
-
-    const synth = window.speechSynthesis;
-    let pollTimer = null;
-    let attempts = 0;
-
-    function sortVoices(voices) {
-      return [...voices].sort((a, b) => {
-        if (Boolean(a.default) !== Boolean(b.default)) {
-          return a.default ? -1 : 1;
-        }
-        if ((a.lang || '') !== (b.lang || '')) {
-          return (a.lang || '').localeCompare(b.lang || '');
-        }
-        return (a.name || '').localeCompare(b.name || '');
-      });
-    }
-
-    function refreshVoices() {
-      const voices = synth.getVoices() || [];
-      if (!voices.length) {
-        return false;
-      }
-
-      const sorted = sortVoices(voices);
-      setAvailableVoices((current) => {
-        if (
-          current.length === sorted.length &&
-          current.every((voice, index) => voice.voiceURI === sorted[index].voiceURI)
-        ) {
-          return current;
-        }
-        return sorted;
-      });
-      return true;
-    }
-
-    function schedulePoll() {
-      if (pollTimer) {
-        window.clearTimeout(pollTimer);
-      }
-
-      if (attempts >= 8) {
-        return;
-      }
-
-      attempts += 1;
-      pollTimer = window.setTimeout(() => {
-        if (!refreshVoices()) {
-          schedulePoll();
-        }
-      }, 450);
-    }
-
-    function handleVoicesChanged() {
-      refreshVoices();
-    }
-
-    refreshVoices();
-    if (!synth.getVoices().length) {
-      schedulePoll();
-    }
-    synth.addEventListener('voiceschanged', handleVoicesChanged);
-    return () => {
-      synth.removeEventListener('voiceschanged', handleVoicesChanged);
-      if (pollTimer) {
-        window.clearTimeout(pollTimer);
-      }
-    };
-  }, []);
 
   const holidayDayLabels = useMemo(() => {
     if (!settings.enableHolyDayAwareness) {
@@ -1217,33 +1137,12 @@ export default function Settings() {
             <p className={`settings-help ${textToSpeechSupported ? '' : 'error'}`}>
               {textToSpeechSupported
                 ? settings.showTextToSpeechTool
-                  ? 'Uses your device voice to read the current chapter aloud from the reader tools menu.'
+                  ? 'Uses the local Piper voice engine. The voice downloads once, then verses are generated and played entirely offline.'
                   : 'Turn this on to show a read-aloud control in the reader tools menu.'
                 : 'This browser does not support text to speech right now.'}
             </p>
 
             <div className="setting-divider" />
-
-            {availableVoices.length > 1 && (
-              <div className="setting-row">
-                <div className="setting-label">
-                  <Volume2 size={18} />
-                  <span>Voice</span>
-                </div>
-                <select
-                  value={settings.textToSpeechVoice}
-                  onChange={(e) => update('textToSpeechVoice', e.target.value)}
-                  disabled={!settings.showTextToSpeechTool || !textToSpeechSupported}
-                >
-                  <option value="">Default system voice</option>
-                  {availableVoices.map((voice) => (
-                    <option key={voice.voiceURI} value={voice.voiceURI}>
-                      {voice.name} ({voice.lang}) {voice.default ? '— default' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
 
             <div className="setting-row">
               <div className="setting-label">

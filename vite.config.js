@@ -111,6 +111,23 @@ export default defineConfig({
         skipWaiting: true,
         runtimeCaching: [
           {
+            // Piper voice model and its browser runtimes are downloaded once,
+            // then retained for fully local read-aloud playback.
+            urlPattern: /^https:\/\/(huggingface\.co\/diffusionstudio\/piper-voices|cdnjs\.cloudflare\.com\/ajax\/libs\/onnxruntime-web|cdn\.jsdelivr\.net\/npm\/@diffusionstudio\/piper-wasm)\/.*$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'offline-tts-runtime-v1',
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+              expiration: {
+                maxEntries: 16,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              rangeRequests: true,
+            },
+          },
+          {
             // Pre-computed KJV verse embeddings for offline semantic search.
             urlPattern: /\/assets\/.*\.bin$/i,
             handler: 'CacheFirst',
