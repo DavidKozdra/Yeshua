@@ -38,7 +38,12 @@ import {
   normalizeCustomTheme,
 } from '../utils/theme';
 import { TTS_RATE_OPTIONS } from '../utils/audioSettings';
-import { isOfflineTextToSpeechSupported } from '../utils/offlineTts';
+import {
+  installOfflineVoice,
+  isOfflineTextToSpeechSupported,
+  isOfflineVoiceInstalled,
+  removeOfflineVoice,
+} from '../utils/offlineTts';
 import { getHolyDayWindow, HOLY_DAY_OPTIONS } from '../utils/holyDays';
 import {
   getWordsOfChristSegments,
@@ -189,6 +194,14 @@ export default function Settings() {
   const [notificationPermission, setNotificationPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
+  const [offlineVoice, setOfflineVoice] = useState({
+    checking: true,
+    installed: false,
+    installing: false,
+    phase: '',
+    progress: null,
+    error: '',
+  });
   const translationMetaMap = new Map(downloadedTranslations.map((item) => [item.id, item]));
   const translationStatuses = AVAILABLE_TRANSLATIONS.map((translation) => ({
     translation,
@@ -209,6 +222,16 @@ export default function Settings() {
     previewVerses.find((item) => item.verse === previewVerse) || previewVerses[0] || null;
   const activeCustomTheme = getActiveCustomTheme(settings);
   const textToSpeechSupported = isOfflineTextToSpeechSupported();
+
+  useEffect(() => {
+    let cancelled = false;
+    isOfflineVoiceInstalled().then((installed) => {
+      if (!cancelled) {
+        setOfflineVoice((current) => ({ ...current, checking: false, installed }));
+      }
+    });
+    return () => { cancelled = true; };
+  }, []);
   const previewVerseSegments =
     settings.showWordsOfChristInRed && selectedPreviewVerse
       ? getWordsOfChristSegments({
@@ -351,6 +374,74 @@ export default function Settings() {
     }
     setSettings(updated);
     saveSettings(updated);
+  }
+
+  async function handleInstallOfflineVoice() {
+    setOfflineVoice((current) => ({
+      ...current,
+      installing: true,
+      phase: 'runtime',
+      progress: 0,
+      error: '',
+    }));
+
+    try {
+      await installOfflineVoice(
+        (progress) => {
+          const loaded = Number(progress?.loaded);
+          const total = Number(progress?.total);
+          if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return;
+          setOfflineVoice((current) => ({
+            ...current,
+            phase: 'model',
+            progress: Math.min(100, Math.round((loaded / total) * 100)),
+          }));
+        },
+        ({ phase, completed, total }) => {
+          setOfflineVoice((current) => ({
+            ...current,
+            phase,
+            progress: phase === 'runtime' && total ? Math.round((completed / total) * 100) : current.progress,
+          }));
+        }
+      );
+      setOfflineVoice({
+        checking: false,
+        installed: true,
+        installing: false,
+        phase: 'complete',
+        progress: 100,
+        error: '',
+      });
+    } catch (error) {
+      setOfflineVoice((current) => ({
+        ...current,
+        installing: false,
+        installed: false,
+        error: error.message || 'The offline voice pack could not be installed.',
+      }));
+    }
+  }
+
+  async function handleRemoveOfflineVoice() {
+    setOfflineVoice((current) => ({ ...current, installing: true, error: '' }));
+    try {
+      await removeOfflineVoice();
+      setOfflineVoice({
+        checking: false,
+        installed: false,
+        installing: false,
+        phase: '',
+        progress: null,
+        error: '',
+      });
+    } catch (error) {
+      setOfflineVoice((current) => ({
+        ...current,
+        installing: false,
+        error: error.message || 'The offline voice pack could not be removed.',
+      }));
+    }
   }
 
   async function handleEnableBrowserNotifications() {
@@ -1141,6 +1232,64 @@ export default function Settings() {
                   : 'Turn this on to show a read-aloud control in the reader tools menu.'
                 : 'This browser does not support text to speech right now.'}
             </p>
+
+            {settings.showTextToSpeechTool && textToSpeechSupported && (
+              <div className="offline-voice-pack" aria-live="polite">
+                <div>
+                  <strong>Offline voice pack</strong>
+                  <p className={`settings-help ${offlineVoice.error ? 'error' : ''}`}>
+                    {offlineVoice.error ||
+                      (offlineVoice.checking
+                        ? 'Checking this device...'
+                        : offlineVoice.installing
+                          ? offlineVoice.phase === 'verify'
+                            ? 'Verifying local audio generation...'
+                            : offlineVoice.phase === 'model'
+                              ? `Downloading voice model${offlineVoice.progress != null ? `... ${offlineVoice.progress}%` : '...'}`
+                              : 'Installing audio runtime...'
+                          : offlineVoice.installed
+                            ? 'Ready offline. The model and every required runtime passed a local synthesis check.'
+                            : 'Not installed. About 90 MB is required for reliable offline playback.')}
+                  </p>
+                </div>
+
+                {offlineVoice.installing && offlineVoice.progress != null && (
+                  <div
+                    className="progress-bar"
+                    role="progressbar"
+                    aria-label="Offline voice installation progress"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow={offlineVoice.progress}
+                  >
+                    <span className="progress-bar-fill" style={{ width: `${offlineVoice.progress}%` }} />
+                  </div>
+                )}
+
+                <div className="offline-voice-actions">
+                  {offlineVoice.installed ? (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={handleRemoveOfflineVoice}
+                      disabled={offlineVoice.installing}
+                    >
+                      Remove voice pack
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleInstallOfflineVoice}
+                      disabled={offlineVoice.checking || offlineVoice.installing}
+                    >
+                      <FolderDown size={16} aria-hidden="true" />
+                      {offlineVoice.installing ? 'Installing...' : 'Install for offline use'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="setting-divider" />
 

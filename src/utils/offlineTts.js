@@ -8,6 +8,13 @@
  */
 
 export const OFFLINE_TTS_VOICE_ID = 'en_US-lessac-low';
+export const OFFLINE_TTS_CACHE_NAME = 'offline-tts-runtime-v1';
+
+const OFFLINE_TTS_RUNTIME_URLS = [
+  'https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/ort-wasm-simd.wasm',
+  'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm',
+  'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data',
+];
 
 let sessionPromise = null;
 
@@ -17,7 +24,8 @@ export function isOfflineTextToSpeechSupported() {
     typeof window.Audio !== 'undefined' &&
     typeof window.WebAssembly !== 'undefined' &&
     typeof navigator !== 'undefined' &&
-    navigator.storage?.getDirectory
+    navigator.storage?.getDirectory &&
+    typeof caches !== 'undefined'
   );
 }
 
@@ -38,22 +46,72 @@ async function getPiperSession(onProgress) {
 
 export async function isOfflineVoiceInstalled() {
   if (!isOfflineTextToSpeechSupported()) return false;
-  const { stored } = await import('@mintplex-labs/piper-tts-web');
-  return (await stored()).includes(OFFLINE_TTS_VOICE_ID);
+  try {
+    const { stored } = await import('@mintplex-labs/piper-tts-web');
+    const modelInstalled = (await stored()).includes(OFFLINE_TTS_VOICE_ID);
+    if (!modelInstalled || typeof caches === 'undefined') return false;
+
+    const runtimeCache = await caches.open(OFFLINE_TTS_CACHE_NAME);
+    const runtimeInstalled = await Promise.all(
+      OFFLINE_TTS_RUNTIME_URLS.map((url) => runtimeCache.match(url))
+    );
+    return runtimeInstalled.every(Boolean);
+  } catch {
+    return false;
+  }
 }
 
-export async function installOfflineVoice(onProgress) {
+async function cacheOfflineRuntime(onPhase) {
+  const runtimeCache = await caches.open(OFFLINE_TTS_CACHE_NAME);
+  let completed = 0;
+
+  for (const url of OFFLINE_TTS_RUNTIME_URLS) {
+    if (!(await runtimeCache.match(url))) {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`Could not download an offline audio runtime file (${response.status}).`);
+      }
+      await runtimeCache.put(url, response.clone());
+    }
+    completed += 1;
+    onPhase?.({ phase: 'runtime', completed, total: OFFLINE_TTS_RUNTIME_URLS.length });
+  }
+}
+
+export async function installOfflineVoice(onProgress, onPhase) {
   if (!isOfflineTextToSpeechSupported()) {
     throw new Error('Offline audio is not supported by this browser.');
   }
-  const { download } = await import('@mintplex-labs/piper-tts-web');
-  await download(OFFLINE_TTS_VOICE_ID, onProgress);
+
+  // Ask the browser not to evict the installed model/cache under storage
+  // pressure. Rejection is non-fatal; browsers may grant persistence based on
+  // engagement instead of prompting.
+  try {
+    await navigator.storage.persist?.();
+  } catch {
+    // The pack can still be installed in best-effort storage.
+  }
+
+  onPhase?.({ phase: 'runtime', completed: 0, total: OFFLINE_TTS_RUNTIME_URLS.length });
+  await cacheOfflineRuntime(onPhase);
+
+  // Creating the session downloads the model into OPFS and initializes ONNX.
+  // A real prediction also loads the phonemizer and proves every component can
+  // run locally before Settings reports the pack as ready.
+  onPhase?.({ phase: 'model' });
+  const session = await getPiperSession(onProgress);
+  onPhase?.({ phase: 'verify' });
+  await session.predict('Offline audio is ready.');
+  onPhase?.({ phase: 'complete' });
 }
 
 export async function removeOfflineVoice() {
   const { remove } = await import('@mintplex-labs/piper-tts-web');
   sessionPromise = null;
   await remove(OFFLINE_TTS_VOICE_ID);
+  if (typeof caches !== 'undefined') {
+    await caches.delete(OFFLINE_TTS_CACHE_NAME);
+  }
 }
 
 function buildVerseText({ verse, index, bookName, chapter, announceChapterNumbers, announceVerseNumbers }) {

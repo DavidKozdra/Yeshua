@@ -396,6 +396,25 @@
   color: var(--danger);
 }
 
+.offline-voice-pack {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+
+.offline-voice-pack p {
+  margin: 0.2rem 0 0;
+}
+
+.offline-voice-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .settings-library-list {
   display: flex;
   flex-direction: column;

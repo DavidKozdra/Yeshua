@@ -12,6 +12,7 @@ vi.mock('@mintplex-labs/piper-tts-web', () => ({
 }));
 
 import {
+  installOfflineVoice,
   isOfflineTextToSpeechSupported,
   speakChapterOffline,
 } from '../utils/offlineTts';
@@ -30,6 +31,8 @@ class FakeAudio {
 }
 
 describe('offline Piper read aloud', () => {
+  let runtimeCache;
+
   beforeEach(() => {
     predict.mockClear();
     Object.defineProperty(window, 'Audio', { configurable: true, value: FakeAudio });
@@ -45,6 +48,18 @@ describe('offline Piper read aloud', () => {
       configurable: true,
       value: vi.fn(),
     });
+    runtimeCache = {
+      match: vi.fn(async () => undefined),
+      put: vi.fn(async () => {}),
+    };
+    vi.stubGlobal('caches', {
+      open: vi.fn(async () => runtimeCache),
+      delete: vi.fn(async () => true),
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      clone: () => ({ ok: true }),
+    })));
   });
 
   it('uses Piper-generated WAV audio and tracks the active verse', async () => {
@@ -77,5 +92,16 @@ describe('offline Piper read aloud', () => {
 
     expect(isOfflineTextToSpeechSupported()).toBe(true);
     expect(speechGetter).not.toHaveBeenCalled();
+  });
+
+  it('installs every runtime and verifies synthesis before reporting ready', async () => {
+    const phases = [];
+
+    await installOfflineVoice(undefined, ({ phase }) => phases.push(phase));
+
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(runtimeCache.put).toHaveBeenCalledTimes(3);
+    expect(predict).toHaveBeenCalledWith('Offline audio is ready.');
+    expect(phases.at(-1)).toBe('complete');
   });
 });
