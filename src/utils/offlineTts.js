@@ -11,10 +11,24 @@ export const OFFLINE_TTS_VOICE_ID = 'en_US-lessac-low';
 export const OFFLINE_TTS_CACHE_NAME = 'offline-tts-runtime-v1';
 
 const OFFLINE_TTS_RUNTIME_URLS = [
+  // ONNX Runtime selects between these builds based on SIMD/thread support.
+  // Cache every CPU variant so a mobile browser can change its choice after a
+  // restart or PWA update without needing the network again.
+  'https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/ort-wasm.wasm',
   'https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/ort-wasm-simd.wasm',
+  'https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/ort-wasm-threaded.wasm',
+  'https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/ort-wasm-simd-threaded.wasm',
   'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm',
   'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data',
 ];
+const OFFLINE_TTS_MODEL_FILES = [
+  `${OFFLINE_TTS_VOICE_ID}.onnx`,
+  `${OFFLINE_TTS_VOICE_ID}.onnx.json`,
+];
+// A tiny silent WAV lets iOS unlock the exact HTMLAudioElement that will later
+// play generated verse blobs, while the user's original tap is still active.
+const SILENT_WAV_DATA_URL =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
 let sessionPromise = null;
 
@@ -47,6 +61,63 @@ export function isTextToSpeechSupported() {
   return isOfflineTextToSpeechSupported() || isOnlineTextToSpeechSupported();
 }
 
+/**
+ * Unlock browser speech while the original mobile tap is still active. The
+ * muted utterance is cancelled immediately; later fallback speech can then
+ * begin after asynchronous local generation has failed.
+ */
+export function prepareOnlineSpeechPlayback() {
+  if (!isOnlineTextToSpeechSupported()) return false;
+
+  try {
+    const utterance = new window.SpeechSynthesisUtterance('.');
+    utterance.volume = 0;
+    window.speechSynthesis.speak(utterance);
+    window.speechSynthesis.cancel();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prime an audio element synchronously from a user gesture for mobile Safari.
+ * The returned element is reused for the generated WAV, since iOS may scope
+ * playback permission to the element that was originally unlocked.
+ */
+export function prepareOfflineAudioPlayback() {
+  if (typeof window === 'undefined' || typeof window.Audio === 'undefined') return null;
+
+  const audio = new window.Audio();
+  audio.preload = 'auto';
+  audio.playsInline = true;
+  audio.setAttribute?.('playsinline', '');
+  audio.src = SILENT_WAV_DATA_URL;
+
+  let unlockPromise;
+  try {
+    unlockPromise = Promise.resolve(audio.play())
+      .then(() => true)
+      .catch(() => false)
+      .finally(() => {
+        audio.pause();
+        audio.currentTime = 0;
+      });
+  } catch {
+    unlockPromise = Promise.resolve(false);
+  }
+
+  return {
+    audio,
+    ready: unlockPromise,
+    release() {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    },
+  };
+}
+
 async function getPiperSession(onProgress) {
   if (!sessionPromise) {
     sessionPromise = import('@mintplex-labs/piper-tts-web')
@@ -68,6 +139,19 @@ export async function isOfflineVoiceInstalled() {
     const { stored } = await import('@mintplex-labs/piper-tts-web');
     const modelInstalled = (await stored()).includes(OFFLINE_TTS_VOICE_ID);
     if (!modelInstalled || typeof caches === 'undefined') return false;
+
+    // piper-tts-web's stored() helper only checks the .onnx model. The JSON
+    // configuration is equally necessary and must also exist after a restart.
+    const root = await navigator.storage.getDirectory();
+    const modelDirectory = await root.getDirectoryHandle('piper');
+    const modelFiles = await Promise.all(
+      OFFLINE_TTS_MODEL_FILES.map(async (fileName) => {
+        const handle = await modelDirectory.getFileHandle(fileName);
+        const file = await handle.getFile();
+        return file.size > 0;
+      })
+    );
+    if (!modelFiles.every(Boolean)) return false;
 
     const runtimeCache = await caches.open(OFFLINE_TTS_CACHE_NAME);
     const runtimeInstalled = await Promise.all(
@@ -139,6 +223,24 @@ function buildVerseText({ verse, index, bookName, chapter, announceChapterNumber
   return prefix.length ? `${prefix.join(', ')}. ${verse.text}` : verse.text;
 }
 
+function prefersDataAudioSource() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPad|iPhone|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+function readBlobAsDataUrl(blob) {
+  if (typeof FileReader === 'undefined') {
+    return Promise.reject(new Error('This browser cannot prepare generated mobile audio.'));
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('The generated mobile audio could not be prepared.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 /**
  * Generate and play a chapter one verse at a time with exact verse tracking.
  * Returns the same controller shape as the former browser-synthesis engine.
@@ -156,6 +258,7 @@ export function speakChapterOffline({
   onComplete,
   onError,
   onProgress,
+  preparedPlayback = null,
 }) {
   if (!isOfflineTextToSpeechSupported()) {
     throw new Error('Offline audio is not supported by this browser.');
@@ -169,8 +272,11 @@ export function speakChapterOffline({
     return () => {};
   }
 
-  const audio = new window.Audio();
+  const playback = preparedPlayback || prepareOfflineAudioPlayback();
+  const audio = playback?.audio || new window.Audio();
   audio.preload = 'auto';
+  audio.playsInline = true;
+  audio.setAttribute?.('playsinline', '');
   audio.preservesPitch = true;
   audio.volume = Math.max(0, Math.min(Number(volume), 1));
   audio.playbackRate = rate;
@@ -185,11 +291,17 @@ export function speakChapterOffline({
     currentUrl = '';
   }
 
+  function releaseAudio() {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    releaseUrl();
+  }
+
   function fail(error) {
     if (cancelled) return;
     cancelled = true;
-    audio.pause();
-    releaseUrl();
+    releaseAudio();
     onError?.(error?.message || error || 'Offline audio playback failed.');
   }
 
@@ -210,7 +322,7 @@ export function speakChapterOffline({
     const verse = queue[index];
     if (!verse) {
       cancelled = true;
-      releaseUrl();
+      releaseAudio();
       onComplete?.();
       return;
     }
@@ -220,9 +332,24 @@ export function speakChapterOffline({
       const wav = await (pendingWav || generateAt(index));
       if (cancelled || activeGeneration !== generation) return;
 
+      // Wait for the mobile audio-unlock attempt before replacing the silent
+      // source with the generated verse WAV.
+      await playback?.ready;
+      if (cancelled || activeGeneration !== generation) return;
+
       releaseUrl();
-      currentUrl = URL.createObjectURL(wav);
-      audio.src = currentUrl;
+      // Piper labels its output audio/x-wav. Some mobile media stacks reject
+      // that MIME and some installed PWAs are unreliable with blob: media
+      // URLs. Normalize to audio/wav and use a data URL on mobile.
+      const playableWav = wav.type === 'audio/wav'
+        ? wav
+        : new Blob([wav], { type: 'audio/wav' });
+      if (prefersDataAudioSource()) {
+        audio.src = await readBlobAsDataUrl(playableWav);
+      } else {
+        currentUrl = URL.createObjectURL(playableWav);
+        audio.src = currentUrl;
+      }
       audio.playbackRate = rate;
       onVerseStart?.(verse.verse);
 
@@ -233,6 +360,7 @@ export function speakChapterOffline({
       nextWav?.catch(() => {});
       audio.onended = () => playAt(index + 1, nextWav);
       audio.onerror = () => fail(new Error('The generated verse audio could not be played.'));
+      audio.load();
       if (!paused) await audio.play();
     } catch (error) {
       fail(error);
@@ -245,10 +373,7 @@ export function speakChapterOffline({
     if (cancelled) return;
     cancelled = true;
     generation += 1;
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
-    releaseUrl();
+    releaseAudio();
   };
 
   cleanup.setVolume = (nextVolume) => {

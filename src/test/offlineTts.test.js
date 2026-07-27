@@ -15,9 +15,12 @@ import {
   installOfflineVoice,
   isOnlineTextToSpeechSupported,
   isOfflineTextToSpeechSupported,
+  isOfflineVoiceInstalled,
   speakChapterOnline,
   speakChapterOffline,
 } from '../utils/offlineTts';
+
+const DEFAULT_USER_AGENT = navigator.userAgent;
 
 class FakeAudio {
   constructor() {
@@ -37,6 +40,10 @@ describe('offline Piper read aloud', () => {
 
   beforeEach(() => {
     predict.mockClear();
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: DEFAULT_USER_AGENT,
+    });
     Object.defineProperty(window, 'Audio', { configurable: true, value: FakeAudio });
     Object.defineProperty(navigator, 'storage', {
       configurable: true,
@@ -76,11 +83,34 @@ describe('offline Piper read aloud', () => {
     await vi.waitFor(() => expect(onVerseStart).toHaveBeenCalledWith(1));
     expect(predict).toHaveBeenCalledWith('Genesis 1, verse 1. In the beginning.');
     expect(FakeAudio.instance.src).toBe('blob:verse-audio');
-    expect(FakeAudio.instance.play).toHaveBeenCalledOnce();
+    // The first play unlocks this exact element for iOS; the second starts the
+    // generated verse after the asynchronous Piper prediction finishes.
+    expect(FakeAudio.instance.play).toHaveBeenCalledTimes(2);
 
     controller();
     expect(FakeAudio.instance.pause).toHaveBeenCalled();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verse-audio');
+  });
+
+  it('uses a mobile-safe audio/wav data source instead of a blob URL', async () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile',
+    });
+    const onVerseStart = vi.fn();
+
+    const controller = speakChapterOffline({
+      bookName: 'John',
+      chapter: 1,
+      verses: [{ verse: 1, text: 'In the beginning was the Word.' }],
+      onVerseStart,
+    });
+
+    await vi.waitFor(() => expect(onVerseStart).toHaveBeenCalledWith(1));
+    expect(FakeAudio.instance.src).toMatch(/^data:audio\/wav;base64,/);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(FakeAudio.instance.play).toHaveBeenCalledTimes(2);
+    controller();
   });
 
   it('reports support without consulting speechSynthesis', () => {
@@ -101,10 +131,29 @@ describe('offline Piper read aloud', () => {
 
     await installOfflineVoice(undefined, ({ phase }) => phases.push(phase));
 
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(runtimeCache.put).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(runtimeCache.put).toHaveBeenCalledTimes(6);
     expect(predict).toHaveBeenCalledWith('Offline audio is ready.');
     expect(phases.at(-1)).toBe('complete');
+  });
+
+  it('only reports offline-ready when model, config, and every runtime exist', async () => {
+    const getFileHandle = vi.fn(async () => ({
+      getFile: vi.fn(async () => ({ size: 1024 })),
+    }));
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: vi.fn(async () => ({
+          getDirectoryHandle: vi.fn(async () => ({ getFileHandle })),
+        })),
+      },
+    });
+    runtimeCache.match.mockResolvedValue({ ok: true });
+
+    await expect(isOfflineVoiceInstalled()).resolves.toBe(true);
+    expect(getFileHandle).toHaveBeenCalledTimes(2);
+    expect(runtimeCache.match).toHaveBeenCalledTimes(6);
   });
 
   it('reads through the browser voice service as a fallback', () => {

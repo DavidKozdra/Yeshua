@@ -18,6 +18,8 @@ import {
   isOfflineTextToSpeechSupported,
   isTextToSpeechSupported,
   isOfflineVoiceInstalled,
+  prepareOfflineAudioPlayback,
+  prepareOnlineSpeechPlayback,
   speakChapterOnline,
   speakChapterOffline,
 } from '../utils/offlineTts';
@@ -35,6 +37,7 @@ const IDLE_STATE = {
   verse: null,
   continuous: true,
   offlineProgress: null,
+  audioMode: null,
   error: '',
 };
 
@@ -102,6 +105,7 @@ export function ReadAloudProvider({ children }) {
   const requestIdRef = useRef(0);
   const playTargetRef = useRef(null);
   const prefetchedChapterRef = useRef(null);
+  const offlineFailureRef = useRef(false);
 
   useEffect(() => {
     stateRef.current = state;
@@ -148,6 +152,15 @@ export function ReadAloudProvider({ children }) {
     controllerRef.current = null;
     previousController?.();
 
+    // This must happen synchronously inside the original tap. Mobile Safari
+    // may otherwise reject audio.play() after chapter lookup and local neural
+    // synthesis have crossed asynchronous boundaries.
+    const preparedPlayback = isOfflineTextToSpeechSupported()
+      ? prepareOfflineAudioPlayback()
+      : null;
+    prepareOnlineSpeechPlayback();
+    let preparedPlaybackClaimed = false;
+
     const continuous = options.continuous !== false;
     const startVerse = Number.isInteger(options.startVerse) ? options.startVerse : 1;
     const nextState = {
@@ -158,6 +171,7 @@ export function ReadAloudProvider({ children }) {
       verse: startVerse,
       continuous,
       offlineProgress: null,
+      audioMode: null,
       error: '',
     };
     setState(nextState);
@@ -204,92 +218,154 @@ export function ReadAloudProvider({ children }) {
       // Prefer the installed local pack. Until the startup pack finishes (or
       // if this browser cannot run it), keep read-aloud available through the
       // browser voice service instead.
-      const offlineReady = isOfflineTextToSpeechSupported() && await isOfflineVoiceInstalled();
+      const offlineReady =
+        !offlineFailureRef.current &&
+        isOfflineTextToSpeechSupported() &&
+        await isOfflineVoiceInstalled();
+      if (requestId !== requestIdRef.current) {
+        preparedPlayback?.release();
+        return false;
+      }
       const speakChapter = offlineReady || !isOnlineTextToSpeechSupported()
         ? speakChapterOffline
         : speakChapterOnline;
-      const controller = speakChapter({
+      const usesOfflinePack = speakChapter === speakChapterOffline;
+      if (!usesOfflinePack) {
+        preparedPlayback?.release();
+      }
+      let activeVerse = startVerse;
+      const handleVerseStart = (verse) => {
+        activeVerse = verse;
+        setState((current) => (
+          requestId === requestIdRef.current
+            ? { ...current, status: 'playing', verse, offlineProgress: null, error: '' }
+            : current
+        ));
+      };
+      const handlePlaybackStateChange = (playbackState) => {
+        setState((current) => (
+          requestId === requestIdRef.current
+            ? {
+                ...current,
+                status: playbackState === 'paused' ? 'paused' : 'playing',
+              }
+            : current
+        ));
+      };
+      const handleComplete = () => {
+        if (requestId !== requestIdRef.current) return;
+        controllerRef.current = null;
+
+        if (continuous && nextTarget) {
+          playTargetRef.current?.({
+            translationId: target.translationId,
+            ...nextTarget,
+          }, { continuous: true });
+          return;
+        }
+
+        prefetchedChapterRef.current = null;
+        setState(IDLE_STATE);
+      };
+      const handleTerminalError = (message) => {
+        if (requestId !== requestIdRef.current) return;
+        controllerRef.current = null;
+        setState((current) => ({
+          ...current,
+          status: 'error',
+          error:
+            typeof message === 'string' && message.trim()
+              ? message
+              : 'Speech playback failed.',
+        }));
+      };
+      const sharedSpeakerOptions = {
         bookName: book.name,
         chapter: target.chapter,
-        verses: remainingVerses,
         rate: activeSettings.textToSpeechRate,
         announceChapterNumbers: activeSettings.announceChapterNumbers,
         announceVerseNumbers: activeSettings.announceVerseNumbers,
         volume,
-        onProgress: (progress) => {
-          const loaded = Number(progress?.loaded);
-          const total = Number(progress?.total);
-          if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return;
-          const offlineProgress = Math.min(100, Math.round((loaded / total) * 100));
-          setState((current) => (
-            requestId === requestIdRef.current
-              ? { ...current, offlineProgress }
-              : current
-          ));
-        },
-        onVerseStart: (verse) => {
-          setState((current) => (
-            requestId === requestIdRef.current
-              ? { ...current, status: 'playing', verse, offlineProgress: null, error: '' }
-              : current
-          ));
-        },
-        onPlaybackStateChange: (playbackState) => {
-          setState((current) => (
-            requestId === requestIdRef.current
-              ? {
-                  ...current,
-                  status: playbackState === 'paused' ? 'paused' : 'playing',
-                }
-              : current
-          ));
-        },
-        onPreviousTrack: () => {
-          const previousTarget = getPreviousBibleChapter(target.bookId, target.chapter);
-          if (previousTarget) {
-            playTargetRef.current?.({
-              translationId: target.translationId,
-              ...previousTarget,
-            }, { continuous });
-          }
-        },
-        onNextTrack: () => {
-          if (nextTarget) {
-            playTargetRef.current?.({
-              translationId: target.translationId,
-              ...nextTarget,
-            }, { continuous });
-          }
-        },
-        onStop: stop,
-        onComplete: () => {
-          if (requestId !== requestIdRef.current) return;
-          controllerRef.current = null;
+        onVerseStart: handleVerseStart,
+        onPlaybackStateChange: handlePlaybackStateChange,
+        onComplete: handleComplete,
+      };
+      let usedOnlineFallback = !usesOfflinePack;
 
-          if (continuous && nextTarget) {
-            playTargetRef.current?.({
-              translationId: target.translationId,
-              ...nextTarget,
-            }, { continuous: true });
-            return;
-          }
+      const startOnlineFallback = (message) => {
+        if (
+          requestId !== requestIdRef.current ||
+          usedOnlineFallback ||
+          !isOnlineTextToSpeechSupported()
+        ) {
+          handleTerminalError(message);
+          return null;
+        }
 
-          prefetchedChapterRef.current = null;
-          setState(IDLE_STATE);
-        },
-        onError: (message) => {
-          if (requestId !== requestIdRef.current) return;
-          controllerRef.current = null;
-          setState((current) => ({
-            ...current,
-            status: 'error',
-            error:
-              typeof message === 'string' && message.trim()
-                ? message
-                : 'Speech playback failed.',
-          }));
-        },
-      });
+        usedOnlineFallback = true;
+        offlineFailureRef.current = true;
+        preparedPlayback?.release();
+        const fallbackVerses = remainingVerses.filter((verse) => verse.verse >= activeVerse);
+
+        setState((current) => ({
+          ...current,
+          status: 'loading',
+          audioMode: 'online',
+          offlineProgress: null,
+          error: '',
+        }));
+
+        try {
+          const fallbackController = speakChapterOnline({
+            ...sharedSpeakerOptions,
+            verses: fallbackVerses.length ? fallbackVerses : remainingVerses,
+            onError: handleTerminalError,
+          });
+          controllerRef.current = fallbackController;
+          return fallbackController;
+        } catch (fallbackError) {
+          handleTerminalError(
+            fallbackError?.message || message || 'Online voice playback failed.'
+          );
+          return null;
+        }
+      };
+
+      setState((current) => ({
+        ...current,
+        audioMode: usesOfflinePack ? 'offline' : 'online',
+      }));
+
+      let controller;
+      try {
+        controller = speakChapter({
+          ...sharedSpeakerOptions,
+          verses: remainingVerses,
+          ...(usesOfflinePack ? { preparedPlayback } : {}),
+          onProgress: (progress) => {
+            const loaded = Number(progress?.loaded);
+            const total = Number(progress?.total);
+            if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return;
+            const offlineProgress = Math.min(100, Math.round((loaded / total) * 100));
+            setState((current) => (
+              requestId === requestIdRef.current
+                ? { ...current, offlineProgress }
+                : current
+            ));
+          },
+          onError: usesOfflinePack ? startOnlineFallback : handleTerminalError,
+        });
+      } catch (speakerError) {
+        controller = usesOfflinePack
+          ? startOnlineFallback(speakerError?.message)
+          : null;
+        if (!controller && !usesOfflinePack) throw speakerError;
+      }
+      if (!controller) {
+        preparedPlayback?.release();
+        return false;
+      }
+      preparedPlaybackClaimed = usesOfflinePack;
 
       if (requestId !== requestIdRef.current) {
         controller();
@@ -299,6 +375,9 @@ export function ReadAloudProvider({ children }) {
       controllerRef.current = controller;
       return true;
     } catch (error) {
+      if (!preparedPlaybackClaimed) {
+        preparedPlayback?.release();
+      }
       if (requestId !== requestIdRef.current) return false;
       controllerRef.current = null;
       setState((current) => ({

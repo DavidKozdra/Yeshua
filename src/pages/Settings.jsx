@@ -1262,7 +1262,7 @@ export default function Settings() {
               {textToSpeechSupported
                 ? settings.showTextToSpeechTool
                   ? offlineTextToSpeechSupported
-                    ? 'Prefers the local Piper voice engine. The offline pack installs in the background; browser voices remain available while it is downloading.'
+                    ? 'Prefers the local Piper voice engine. The offline pack installs in the background; browser voices take over automatically if local generation or playback fails.'
                     : 'Uses the browser voice service because this browser cannot install the local offline pack.'
                   : 'Turn this on to show a read-aloud control in the reader tools menu.'
                 : 'This browser does not support text to speech right now.'}

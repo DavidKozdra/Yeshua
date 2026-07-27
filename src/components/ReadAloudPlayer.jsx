@@ -21,9 +21,11 @@ export default function ReadAloudPlayer() {
   const status = player.error
     ? player.error
     : player.isLoading
-      ? player.offlineProgress != null
-        ? `Installing offline voice... ${player.offlineProgress}%`
-        : `Preparing audio for ${reference}...`
+      ? player.audioMode === 'online'
+        ? `Switching to online voice for ${reference}...`
+        : player.offlineProgress != null
+          ? `Installing offline voice... ${player.offlineProgress}%`
+          : `Preparing audio for ${reference}...`
       : player.isPaused
         ? `${reference} paused${player.verse ? ` at verse ${player.verse}` : ''}.`
         : `Reading ${reference}${player.verse ? `, verse ${player.verse}` : ''}.`;

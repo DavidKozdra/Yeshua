@@ -23,6 +23,7 @@ const contentTypes = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.woff2': 'font/woff2',
 };
@@ -47,6 +48,9 @@ function getSecurityHeaders() {
       'upgrade-insecure-requests',
     ].join('; '),
     'Cross-Origin-Opener-Policy': 'same-origin',
+    // ONNX Runtime can use its mobile-friendly threaded WASM build only in a
+    // cross-origin-isolated context. Piper's CDN assets are fetched with CORS.
+    'Cross-Origin-Embedder-Policy': 'require-corp',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'X-Content-Type-Options': 'nosniff',
