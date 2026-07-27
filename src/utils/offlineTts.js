@@ -29,11 +29,51 @@ const OFFLINE_TTS_MODEL_FILES = [
 // play generated verse blobs, while the user's original tap is still active.
 const SILENT_WAV_DATA_URL =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+const OFFLINE_GENERATION_TIMEOUT_MS = 12000;
+const BROWSER_SPEECH_START_TIMEOUT_MS = 10000;
 
 let sessionPromise = null;
 
+function withTimeout(promise, timeoutMs, message) {
+  let timeoutId;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = globalThis.setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    globalThis.clearTimeout(timeoutId);
+  });
+}
+
+/**
+ * Detect a mobile browser from device/browser signals rather than layout size.
+ *
+ * userAgentData is preferred where Chromium exposes it. The user-agent and
+ * Mac-touch checks cover Safari, Firefox, older Chromium, and iPadOS desktop
+ * mode. DevTools can emulate these signals, but a narrow desktop window alone
+ * will never be classified as mobile.
+ */
+export function isMobileBrowser() {
+  if (typeof navigator === 'undefined') return false;
+
+  if (navigator.userAgentData?.mobile === true) return true;
+
+  const userAgent = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(userAgent)) return true;
+
+  return (
+    /Macintosh|MacIntel/i.test(userAgent) &&
+    Number(navigator.maxTouchPoints) > 1
+  );
+}
+
+export function isNetworkOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 export function isOfflineTextToSpeechSupported() {
   return Boolean(
+    !isMobileBrowser() &&
     typeof window !== 'undefined' &&
     typeof window.Audio !== 'undefined' &&
     typeof window.WebAssembly !== 'undefined' &&
@@ -224,8 +264,7 @@ function buildVerseText({ verse, index, bookName, chapter, announceChapterNumber
 }
 
 function prefersDataAudioSource() {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|iPad|iPhone|iPod|Mobile/i.test(navigator.userAgent || '');
+  return isMobileBrowser();
 }
 
 function readBlobAsDataUrl(blob) {
@@ -306,15 +345,21 @@ export function speakChapterOffline({
   }
 
   async function generateAt(index) {
-    const session = await getPiperSession(onProgress);
-    return session.predict(buildVerseText({
-      verse: queue[index],
-      index,
-      bookName,
-      chapter,
-      announceChapterNumbers,
-      announceVerseNumbers,
-    }));
+    return withTimeout(
+      (async () => {
+        const session = await getPiperSession(onProgress);
+        return session.predict(buildVerseText({
+          verse: queue[index],
+          index,
+          bookName,
+          chapter,
+          announceChapterNumbers,
+          announceVerseNumbers,
+        }));
+      })(),
+      OFFLINE_GENERATION_TIMEOUT_MS,
+      'The offline voice took too long to prepare.'
+    );
   }
 
   async function playAt(index, pendingWav = null) {
@@ -427,10 +472,18 @@ export function speakChapterOnline({
   let cancelled = false;
   let paused = false;
   let currentUtterance = null;
+  let startTimeoutId = null;
+
+  function clearStartTimeout() {
+    if (startTimeoutId == null) return;
+    globalThis.clearTimeout(startTimeoutId);
+    startTimeoutId = null;
+  }
 
   function fail(error) {
     if (cancelled) return;
     cancelled = true;
+    clearStartTimeout();
     synthesis.cancel();
     onError?.(error?.message || error || 'Online audio playback failed.');
   }
@@ -458,20 +511,27 @@ export function speakChapterOnline({
     utterance.volume = Math.max(0, Math.min(Number(volume), 1));
     utterance.onstart = () => {
       if (cancelled) return;
+      clearStartTimeout();
       onVerseStart?.(verse.verse);
       onPlaybackStateChange?.('playing');
     };
     utterance.onend = () => {
       if (cancelled) return;
+      clearStartTimeout();
       playAt(index + 1);
     };
     utterance.onerror = (event) => {
       if (cancelled || event?.error === 'canceled' || event?.error === 'interrupted') return;
+      clearStartTimeout();
       fail(new Error('Online audio playback failed.'));
     };
 
     currentUtterance = utterance;
     try {
+      clearStartTimeout();
+      startTimeoutId = globalThis.setTimeout(() => {
+        fail(new Error('The browser voice did not start. Please try again.'));
+      }, BROWSER_SPEECH_START_TIMEOUT_MS);
       synthesis.speak(utterance);
     } catch (error) {
       fail(error);
@@ -488,6 +548,7 @@ export function speakChapterOnline({
   const cleanup = () => {
     if (cancelled) return;
     cancelled = true;
+    clearStartTimeout();
     synthesis.cancel();
     currentUtterance = null;
   };

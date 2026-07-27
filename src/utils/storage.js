@@ -23,7 +23,11 @@ import {
 import { DEFAULT_TRANSLATION_ID } from './translationConfig';
 import { getTranslationById } from './bibleData';
 import { HOLY_DAY_OPTIONS } from './holyDays';
-import { TTS_RATE_OPTIONS } from './audioSettings';
+import {
+  DEFAULT_TTS_ENGINE,
+  TTS_RATE_OPTIONS,
+  normalizeTextToSpeechEngine,
+} from './audioSettings';
 import {
   DEFAULT_WORDS_OF_CHRIST_COLOR,
   sanitizeWordsOfChristColor,
@@ -77,6 +81,7 @@ const defaults = {
     ])
   ),
   showTextToSpeechTool: true,
+  textToSpeechEngine: DEFAULT_TTS_ENGINE,
   textToSpeechRate: 1,
   textToSpeechVoice: '',
   announceChapterNumbers: true,
@@ -200,6 +205,7 @@ function normalizeSettings(parsedSettings = {}) {
     pageTurnAnimation: normalizePageTurnAnimation(parsedSettings.pageTurnAnimation),
     holyDayReminderLeadDays: normalizeHolyDayReminderLeadDays(parsedSettings.holyDayReminderLeadDays),
     holyDayPreferences: normalizeHolyDayPreferences(parsedSettings.holyDayPreferences),
+    textToSpeechEngine: normalizeTextToSpeechEngine(parsedSettings.textToSpeechEngine),
     textToSpeechRate: normalizeTextToSpeechRate(parsedSettings.textToSpeechRate),
     textToSpeechVoice:
       typeof parsedSettings.textToSpeechVoice === 'string'
@@ -249,6 +255,7 @@ export function saveSettings(settings) {
     pageTurnAnimation: normalizePageTurnAnimation(settings.pageTurnAnimation),
     holyDayReminderLeadDays: normalizeHolyDayReminderLeadDays(settings.holyDayReminderLeadDays),
     holyDayPreferences: normalizeHolyDayPreferences(settings.holyDayPreferences),
+    textToSpeechEngine: normalizeTextToSpeechEngine(settings.textToSpeechEngine),
     textToSpeechRate: normalizeTextToSpeechRate(settings.textToSpeechRate),
     textToSpeechVoice:
       typeof settings.textToSpeechVoice === 'string'

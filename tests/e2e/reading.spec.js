@@ -91,6 +91,213 @@ test.describe('Reader – read aloud', () => {
     await expect(page.getByRole('button', { name: 'Read aloud continuously' })).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
+
+  test('uses the default browser voice on desktop without staying on preparing', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('yeshua-settings', JSON.stringify({
+        textToSpeechEngine: 'browser',
+      }));
+      window.__yeshuaSpokenText = [];
+
+      class FakeSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text;
+          this.rate = 1;
+          this.volume = 1;
+        }
+      }
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+        configurable: true,
+        value: FakeSpeechSynthesisUtterance,
+      });
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: {
+          speak(utterance) {
+            window.__yeshuaSpokenText.push(utterance.text);
+            queueMicrotask(() => utterance.onstart?.());
+          },
+          cancel() {},
+          pause() {},
+          resume() {},
+        },
+      });
+    });
+
+    await page.goto('/read/kjv/JHN/3');
+    await expect(page.locator('.verse').first()).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: 'Open reader tools' }).click();
+    await page.getByRole('button', { name: 'Read aloud continuously' }).click();
+
+    await expect.poll(() =>
+      page.evaluate(() =>
+        window.__yeshuaSpokenText.some((text) => /John 3|verse 1/i.test(text))
+      )
+    ).toBe(true);
+    await expect(page.getByLabel('Read aloud player')).toContainText(/Reading John 3/i);
+    await expect(page.getByLabel('Read aloud player')).not.toContainText(/Preparing audio/i);
+  });
+});
+
+test.describe('Reader – mobile audio fallback', () => {
+  test.use({
+    viewport: { width: 412, height: 915 },
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 15; Pixel 7) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('uses browser speech directly without starting Piper', async ({ page }) => {
+    await page.addInitScript(() => {
+      const modelName = 'en_US-lessac-low.onnx';
+      const configName = `${modelName}.json`;
+      const config = JSON.stringify({
+        audio: { sample_rate: 22050 },
+        espeak: { voice: 'en-us' },
+        inference: { noise_scale: 0.667, length_scale: 1, noise_w: 0.8 },
+        speaker_id_map: {},
+      });
+      const files = new Map([
+        [modelName, new File([new Uint8Array([1, 2, 3, 4])], modelName)],
+        [configName, new File([config], configName, { type: 'application/json' })],
+      ]);
+
+      window.__yeshuaOpfsReads = [];
+      window.__yeshuaSpokenText = [];
+
+      const piperDirectory = {
+        async *keys() {
+          yield modelName;
+          yield configName;
+        },
+        async getFileHandle(name) {
+          const file = files.get(name);
+          if (!file) throw new DOMException('Not found', 'NotFoundError');
+          return {
+            async getFile() {
+              window.__yeshuaOpfsReads.push(name);
+              return file;
+            },
+          };
+        },
+      };
+      const rootDirectory = {
+        async getDirectoryHandle() {
+          return piperDirectory;
+        },
+      };
+
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: {
+          getDirectory: async () => rootDirectory,
+          persist: async () => true,
+        },
+      });
+      Object.defineProperty(window, 'caches', {
+        configurable: true,
+        value: {
+          open: async () => ({
+            match: async () => new Response(new Uint8Array([1]), { status: 200 }),
+            put: async () => {},
+          }),
+          delete: async () => true,
+        },
+      });
+
+      class FakeSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text;
+          this.rate = 1;
+          this.volume = 1;
+        }
+      }
+      const speechSynthesis = {
+        speak(utterance) {
+          window.__yeshuaSpokenText.push(utterance.text);
+          queueMicrotask(() => utterance.onstart?.());
+        },
+        cancel() {},
+        pause() {},
+        resume() {},
+      };
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+        configurable: true,
+        value: FakeSpeechSynthesisUtterance,
+      });
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: speechSynthesis,
+      });
+    });
+
+    // Even with an apparently installed local pack, mobile must bypass Piper.
+    await page.route(/^https:\/\/(huggingface\.co|cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net)\//, (route) =>
+      route.abort()
+    );
+    await page.goto('/read/kjv/JHN/3');
+    await expect(page.locator('.verse').first()).toBeVisible({ timeout: 8000 });
+
+    await page.getByRole('button', { name: 'Open reader tools' }).click();
+    await page.getByRole('button', { name: 'Read aloud continuously' }).click();
+
+    await expect.poll(async () =>
+      page.evaluate(() =>
+        window.__yeshuaSpokenText.some((text) => text !== '.' && /John 3|verse 1/i.test(text))
+      )
+    ).toBe(true);
+    await expect(page.getByLabel('Read aloud player')).toContainText(/Reading John 3/i);
+    await expect(page.getByLabel('Read aloud player')).not.toContainText(
+      /generated verse audio could not be played/i
+    );
+
+    const opfsReads = await page.evaluate(() => window.__yeshuaOpfsReads);
+    expect(opfsReads).toEqual([]);
+  });
+
+  test('warns instead of starting audio when mobile is offline', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__yeshuaSpokenText = [];
+      Object.defineProperty(navigator, 'onLine', {
+        configurable: true,
+        get: () => false,
+      });
+
+      class FakeSpeechSynthesisUtterance {
+        constructor(text) {
+          this.text = text;
+        }
+      }
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+        configurable: true,
+        value: FakeSpeechSynthesisUtterance,
+      });
+      Object.defineProperty(window, 'speechSynthesis', {
+        configurable: true,
+        value: {
+          speak(utterance) {
+            window.__yeshuaSpokenText.push(utterance.text);
+          },
+          cancel() {},
+          pause() {},
+          resume() {},
+        },
+      });
+    });
+
+    await page.goto('/read/kjv/JHN/3');
+    await expect(page.locator('.verse').first()).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: 'Open reader tools' }).click();
+    await page.getByRole('button', { name: 'Read aloud continuously' }).click();
+
+    await expect(page.getByLabel('Read aloud player')).toContainText(
+      /requires an internet connection/i
+    );
+    await expect.poll(() =>
+      page.evaluate(() => window.__yeshuaSpokenText)
+    ).toEqual([]);
+  });
 });
 
 test.describe('Reader – v2 study tools', () => {

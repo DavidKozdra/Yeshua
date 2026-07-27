@@ -126,10 +126,20 @@ test.describe('Settings – Reader tab', () => {
     await expect(page.getByText('Show Global Search Bar')).toBeVisible();
   });
 
-  test('TTS tool and speed controls are present', async ({ page }) => {
+  test('TTS engine and speed controls are present and browser voice is the default', async ({ page }) => {
     await openSettingsTab(page, 'Reader');
     await expect(page.getByText('Text to Speech Tool')).toBeVisible();
+    await expect(page.getByLabel('Read aloud voice')).toHaveValue('browser');
     await expect(page.getByLabel('Text to speech speed')).toBeVisible();
+  });
+
+  test('saves the offline voice selection', async ({ page }) => {
+    await openSettingsTab(page, 'Reader');
+    const voice = page.getByLabel('Read aloud voice');
+    await voice.selectOption('offline');
+    await page.reload();
+    await page.getByRole('tab', { name: 'Reader' }).click();
+    await expect(page.getByLabel('Read aloud voice')).toHaveValue('offline');
   });
 
   test('Preview section is visible with book/chapter/verse selectors', async ({ page }) => {

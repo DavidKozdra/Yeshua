@@ -14,6 +14,8 @@ import {
   getPreviousBibleChapter,
 } from '../utils/bibleNavigation';
 import {
+  isMobileBrowser,
+  isNetworkOnline,
   isOnlineTextToSpeechSupported,
   isOfflineTextToSpeechSupported,
   isTextToSpeechSupported,
@@ -28,6 +30,9 @@ import { useAppSettings } from '../hooks/useAppSettings';
 const ReadAloudContext = createContext(null);
 const SESSION_STORAGE_KEY = 'yeshua-read-aloud-session';
 const SESSION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const OFFLINE_READY_CHECK_TIMEOUT_MS = 3000;
+export const MOBILE_OFFLINE_AUDIO_MESSAGE =
+  'Read aloud on mobile requires an internet connection. Reconnect and try again.';
 
 const IDLE_STATE = {
   status: 'idle',
@@ -95,6 +100,20 @@ function targetKey(target) {
   return target ? `${target.translationId}:${target.bookId}:${target.chapter}` : '';
 }
 
+async function checkOfflineVoiceReady() {
+  let timeoutId;
+  try {
+    return await Promise.race([
+      isOfflineVoiceInstalled(),
+      new Promise((resolve) => {
+        timeoutId = window.setTimeout(() => resolve(false), OFFLINE_READY_CHECK_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
 export function ReadAloudProvider({ children }) {
   const settings = useAppSettings();
   const [state, setState] = useState(() => readStoredSession() || IDLE_STATE);
@@ -126,6 +145,16 @@ export function ReadAloudProvider({ children }) {
   }, []);
 
   const playTarget = useCallback(async function playTarget(target, options = {}) {
+    const mobileBrowser = isMobileBrowser();
+    if (mobileBrowser && !isNetworkOnline()) {
+      setState({
+        ...IDLE_STATE,
+        status: 'error',
+        error: MOBILE_OFFLINE_AUDIO_MESSAGE,
+      });
+      return false;
+    }
+
     if (!isTextToSpeechSupported()) {
       setState({
         ...IDLE_STATE,
@@ -152,13 +181,24 @@ export function ReadAloudProvider({ children }) {
     controllerRef.current = null;
     previousController?.();
 
-    // This must happen synchronously inside the original tap. Mobile Safari
-    // may otherwise reject audio.play() after chapter lookup and local neural
-    // synthesis have crossed asynchronous boundaries.
-    const preparedPlayback = isOfflineTextToSpeechSupported()
+    const activeSettingsAtStart = settingsRef.current;
+    const browserSpeechSupported = isOnlineTextToSpeechSupported();
+    const requestsOfflineVoice =
+      !mobileBrowser && activeSettingsAtStart.textToSpeechEngine === 'offline';
+    const mayUseOfflineVoice =
+      !mobileBrowser &&
+      isOfflineTextToSpeechSupported() &&
+      (requestsOfflineVoice || !browserSpeechSupported);
+
+    // Only unlock the engine that can actually be selected. Immediately
+    // speaking and cancelling a silent utterance on desktop can prevent some
+    // production browser voices from starting their next utterance.
+    const preparedPlayback = mayUseOfflineVoice
       ? prepareOfflineAudioPlayback()
       : null;
-    prepareOnlineSpeechPlayback();
+    if (mobileBrowser) {
+      prepareOnlineSpeechPlayback();
+    }
     let preparedPlaybackClaimed = false;
 
     const continuous = options.continuous !== false;
@@ -215,18 +255,25 @@ export function ReadAloudProvider({ children }) {
       }
 
       const activeSettings = settingsRef.current;
-      // Prefer the installed local pack. Until the startup pack finishes (or
-      // if this browser cannot run it), keep read-aloud available through the
-      // browser voice service instead.
-      const offlineReady =
+      const prefersOfflineVoice =
+        !mobileBrowser && activeSettings.textToSpeechEngine === 'offline';
+      const shouldCheckOfflineVoice =
+        !mobileBrowser &&
         !offlineFailureRef.current &&
         isOfflineTextToSpeechSupported() &&
-        await isOfflineVoiceInstalled();
+        (prefersOfflineVoice || !browserSpeechSupported);
+
+      // Browser voice is the default. Piper is only checked when selected (or
+      // when it is the sole available engine), and a stalled OPFS/cache check
+      // is treated as unavailable instead of leaving the player preparing.
+      const offlineReady =
+        shouldCheckOfflineVoice &&
+        await checkOfflineVoiceReady();
       if (requestId !== requestIdRef.current) {
         preparedPlayback?.release();
         return false;
       }
-      const speakChapter = offlineReady || !isOnlineTextToSpeechSupported()
+      const speakChapter = offlineReady || (!browserSpeechSupported && mayUseOfflineVoice)
         ? speakChapterOffline
         : speakChapterOnline;
       const usesOfflinePack = speakChapter === speakChapterOffline;
@@ -270,12 +317,16 @@ export function ReadAloudProvider({ children }) {
       const handleTerminalError = (message) => {
         if (requestId !== requestIdRef.current) return;
         controllerRef.current = null;
+        const playbackMessage =
+          isMobileBrowser() && !isNetworkOnline()
+            ? MOBILE_OFFLINE_AUDIO_MESSAGE
+            : message;
         setState((current) => ({
           ...current,
           status: 'error',
           error:
-            typeof message === 'string' && message.trim()
-              ? message
+            typeof playbackMessage === 'string' && playbackMessage.trim()
+              ? playbackMessage
               : 'Speech playback failed.',
         }));
       };

@@ -37,10 +37,14 @@ import {
   getActiveCustomTheme,
   normalizeCustomTheme,
 } from '../utils/theme';
-import { TTS_RATE_OPTIONS } from '../utils/audioSettings';
+import {
+  TTS_ENGINE_OPTIONS,
+  TTS_RATE_OPTIONS,
+} from '../utils/audioSettings';
 import { PAGE_TURN_ANIMATION_OPTIONS } from '../utils/pageTurnAnimations';
 import {
   installOfflineVoice,
+  isMobileBrowser,
   isOfflineTextToSpeechSupported,
   isOfflineVoiceInstalled,
   isTextToSpeechSupported,
@@ -225,6 +229,7 @@ export default function Settings() {
   const activeCustomTheme = getActiveCustomTheme(settings);
   const textToSpeechSupported = isTextToSpeechSupported();
   const offlineTextToSpeechSupported = isOfflineTextToSpeechSupported();
+  const mobileBrowser = isMobileBrowser();
 
   useEffect(() => {
     let cancelled = false;
@@ -1242,6 +1247,35 @@ export default function Settings() {
             <div className="setting-row">
               <div className="setting-label">
                 <Volume2 size={18} />
+                <span>Read Aloud Voice</span>
+              </div>
+              <select
+                value={mobileBrowser ? 'browser' : settings.textToSpeechEngine}
+                aria-label="Read aloud voice"
+                onChange={(event) => update('textToSpeechEngine', event.target.value)}
+                disabled={
+                  !settings.showTextToSpeechTool ||
+                  !textToSpeechSupported ||
+                  mobileBrowser
+                }
+              >
+                {TTS_ENGINE_OPTIONS.map((option) => (
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.value === 'offline' && !offlineTextToSpeechSupported}
+                  >
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="setting-divider" />
+
+            <div className="setting-row">
+              <div className="setting-label">
+                <Volume2 size={18} />
                 <span>Text to Speech Speed</span>
               </div>
               <select
@@ -1261,9 +1295,11 @@ export default function Settings() {
             <p className={`settings-help ${textToSpeechSupported ? '' : 'error'}`}>
               {textToSpeechSupported
                 ? settings.showTextToSpeechTool
-                  ? offlineTextToSpeechSupported
-                    ? 'Prefers the local Piper voice engine. The offline pack installs in the background; browser voices take over automatically if local generation or playback fails.'
-                    : 'Uses the browser voice service because this browser cannot install the local offline pack.'
+                  ? mobileBrowser
+                    ? 'Uses the browser voice service while this mobile device is online. Read aloud will warn you instead of starting when the device is offline.'
+                    : settings.textToSpeechEngine === 'offline'
+                      ? 'Uses the downloaded Piper voice when ready. If it cannot initialize or generate promptly, the browser voice takes over automatically.'
+                      : 'Uses your browser or operating system voice. This is the default and most compatible option.'
                   : 'Turn this on to show a read-aloud control in the reader tools menu.'
                 : 'This browser does not support text to speech right now.'}
             </p>

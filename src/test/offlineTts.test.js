@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const predict = vi.fn(async () => new Blob(['wav'], { type: 'audio/x-wav' }));
 
@@ -13,6 +13,8 @@ vi.mock('@mintplex-labs/piper-tts-web', () => ({
 
 import {
   installOfflineVoice,
+  isMobileBrowser,
+  isNetworkOnline,
   isOnlineTextToSpeechSupported,
   isOfflineTextToSpeechSupported,
   isOfflineVoiceInstalled,
@@ -39,7 +41,8 @@ describe('offline Piper read aloud', () => {
   let runtimeCache;
 
   beforeEach(() => {
-    predict.mockClear();
+    predict.mockReset();
+    predict.mockResolvedValue(new Blob(['wav'], { type: 'audio/x-wav' }));
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
       value: DEFAULT_USER_AGENT,
@@ -71,6 +74,10 @@ describe('offline Piper read aloud', () => {
     })));
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('uses Piper-generated WAV audio and tracks the active verse', async () => {
     const onVerseStart = vi.fn();
     const controller = speakChapterOffline({
@@ -92,25 +99,29 @@ describe('offline Piper read aloud', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verse-audio');
   });
 
-  it('uses a mobile-safe audio/wav data source instead of a blob URL', async () => {
+  it('detects a mobile browser and disables the Piper path', () => {
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
       value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile',
     });
-    const onVerseStart = vi.fn();
 
-    const controller = speakChapterOffline({
-      bookName: 'John',
-      chapter: 1,
-      verses: [{ verse: 1, text: 'In the beginning was the Word.' }],
-      onVerseStart,
+    expect(isMobileBrowser()).toBe(true);
+    expect(isOfflineTextToSpeechSupported()).toBe(false);
+  });
+
+  it('reports the browser network state', () => {
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: false,
     });
 
-    await vi.waitFor(() => expect(onVerseStart).toHaveBeenCalledWith(1));
-    expect(FakeAudio.instance.src).toMatch(/^data:audio\/wav;base64,/);
-    expect(URL.createObjectURL).not.toHaveBeenCalled();
-    expect(FakeAudio.instance.play).toHaveBeenCalledTimes(2);
-    controller();
+    expect(isNetworkOnline()).toBe(false);
+
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    });
+    expect(isNetworkOnline()).toBe(true);
   });
 
   it('reports support without consulting speechSynthesis', () => {
@@ -124,6 +135,23 @@ describe('offline Piper read aloud', () => {
 
     expect(isOfflineTextToSpeechSupported()).toBe(true);
     expect(speechGetter).not.toHaveBeenCalled();
+  });
+
+  it('fails a stalled Piper generation instead of preparing forever', async () => {
+    vi.useFakeTimers();
+    predict.mockImplementationOnce(() => new Promise(() => {}));
+    const onError = vi.fn();
+
+    speakChapterOffline({
+      bookName: 'John',
+      chapter: 3,
+      verses: [{ verse: 16, text: 'For God so loved the world.' }],
+      onError,
+    });
+
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(onError).toHaveBeenCalledWith('The offline voice took too long to prepare.');
+    vi.useRealTimers();
   });
 
   it('installs every runtime and verifies synthesis before reporting ready', async () => {
@@ -200,5 +228,43 @@ describe('offline Piper read aloud', () => {
     expect(synthesis.pause).toHaveBeenCalledOnce();
     expect(synthesis.resume).toHaveBeenCalledOnce();
     expect(synthesis.cancel).toHaveBeenCalledOnce();
+  });
+
+  it('fails a browser voice that never starts instead of preparing forever', async () => {
+    vi.useFakeTimers();
+    class FakeUtterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const synthesis = {
+      speak: vi.fn(),
+      cancel: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+    };
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: FakeUtterance,
+    });
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: synthesis,
+    });
+    const onError = vi.fn();
+
+    speakChapterOnline({
+      bookName: 'John',
+      chapter: 3,
+      verses: [{ verse: 16, text: 'For God so loved the world.' }],
+      onError,
+    });
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(onError).toHaveBeenCalledWith(
+      'The browser voice did not start. Please try again.'
+    );
+    expect(synthesis.cancel).toHaveBeenCalledOnce();
+    vi.useRealTimers();
   });
 });
