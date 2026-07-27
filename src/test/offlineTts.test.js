@@ -13,7 +13,9 @@ vi.mock('@mintplex-labs/piper-tts-web', () => ({
 
 import {
   installOfflineVoice,
+  isOnlineTextToSpeechSupported,
   isOfflineTextToSpeechSupported,
+  speakChapterOnline,
   speakChapterOffline,
 } from '../utils/offlineTts';
 
@@ -103,5 +105,51 @@ describe('offline Piper read aloud', () => {
     expect(runtimeCache.put).toHaveBeenCalledTimes(3);
     expect(predict).toHaveBeenCalledWith('Offline audio is ready.');
     expect(phases.at(-1)).toBe('complete');
+  });
+
+  it('reads through the browser voice service as a fallback', () => {
+    class FakeUtterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const synthesis = {
+      speak: vi.fn((utterance) => {
+        utterance.onstart?.();
+      }),
+      cancel: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+    };
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: FakeUtterance,
+    });
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: synthesis,
+    });
+
+    const onVerseStart = vi.fn();
+    const controller = speakChapterOnline({
+      bookName: 'John',
+      chapter: 3,
+      verses: [{ verse: 16, text: 'For God so loved the world.' }],
+      onVerseStart,
+    });
+
+    expect(isOnlineTextToSpeechSupported()).toBe(true);
+    expect(synthesis.speak).toHaveBeenCalledOnce();
+    expect(synthesis.speak.mock.calls[0][0].text).toBe(
+      'John 3, verse 16. For God so loved the world.'
+    );
+    expect(onVerseStart).toHaveBeenCalledWith(16);
+
+    controller.pause();
+    controller.resume();
+    controller();
+    expect(synthesis.pause).toHaveBeenCalledOnce();
+    expect(synthesis.resume).toHaveBeenCalledOnce();
+    expect(synthesis.cancel).toHaveBeenCalledOnce();
   });
 });

@@ -43,6 +43,7 @@ import {
   installOfflineVoice,
   isOfflineTextToSpeechSupported,
   isOfflineVoiceInstalled,
+  isTextToSpeechSupported,
   removeOfflineVoice,
 } from '../utils/offlineTts';
 import { getHolyDayWindow, HOLY_DAY_OPTIONS } from '../utils/holyDays';
@@ -222,7 +223,8 @@ export default function Settings() {
   const selectedPreviewVerse =
     previewVerses.find((item) => item.verse === previewVerse) || previewVerses[0] || null;
   const activeCustomTheme = getActiveCustomTheme(settings);
-  const textToSpeechSupported = isOfflineTextToSpeechSupported();
+  const textToSpeechSupported = isTextToSpeechSupported();
+  const offlineTextToSpeechSupported = isOfflineTextToSpeechSupported();
 
   useEffect(() => {
     let cancelled = false;
@@ -1259,12 +1261,14 @@ export default function Settings() {
             <p className={`settings-help ${textToSpeechSupported ? '' : 'error'}`}>
               {textToSpeechSupported
                 ? settings.showTextToSpeechTool
-                  ? 'Uses the local Piper voice engine. The voice downloads once, then verses are generated and played entirely offline.'
+                  ? offlineTextToSpeechSupported
+                    ? 'Prefers the local Piper voice engine. The offline pack installs in the background; browser voices remain available while it is downloading.'
+                    : 'Uses the browser voice service because this browser cannot install the local offline pack.'
                   : 'Turn this on to show a read-aloud control in the reader tools menu.'
                 : 'This browser does not support text to speech right now.'}
             </p>
 
-            {settings.showTextToSpeechTool && textToSpeechSupported && (
+            {settings.showTextToSpeechTool && offlineTextToSpeechSupported && (
               <div className="offline-voice-pack" aria-live="polite">
                 <div>
                   <strong>Offline voice pack</strong>
@@ -1280,7 +1284,7 @@ export default function Settings() {
                               : 'Installing audio runtime...'
                           : offlineVoice.installed
                             ? 'Ready offline. The model and every required runtime passed a local synthesis check.'
-                            : 'Not installed. About 90 MB is required for reliable offline playback.')}
+                            : 'Not installed yet. It will install automatically when possible; browser voices are used until then.')}
                   </p>
                 </div>
 

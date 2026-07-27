@@ -29,6 +29,24 @@ export function isOfflineTextToSpeechSupported() {
   );
 }
 
+/**
+ * Whether the browser can provide a non-local read-aloud fallback.
+ *
+ * Browser voices may be provided by the operating system or by a browser
+ * service, so this path is not guaranteed to work without connectivity.
+ */
+export function isOnlineTextToSpeechSupported() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    typeof window.SpeechSynthesisUtterance !== 'undefined' &&
+    window.speechSynthesis
+  );
+}
+
+export function isTextToSpeechSupported() {
+  return isOfflineTextToSpeechSupported() || isOnlineTextToSpeechSupported();
+}
+
 async function getPiperSession(onProgress) {
   if (!sessionPromise) {
     sessionPromise = import('@mintplex-labs/piper-tts-web')
@@ -247,6 +265,124 @@ export function speakChapterOffline({
     if (cancelled || !paused) return false;
     paused = false;
     if (audio.src) audio.play().catch(fail);
+    onPlaybackStateChange?.('playing');
+    return true;
+  };
+  cleanup.isPaused = () => paused;
+
+  return cleanup;
+}
+
+/**
+ * Read a chapter with the browser voice service when the offline pack is not
+ * available. The controller mirrors speakChapterOffline so the player keeps
+ * the same verse tracking and pause/resume controls.
+ */
+export function speakChapterOnline({
+  bookName,
+  chapter,
+  verses,
+  rate = 1,
+  announceChapterNumbers = true,
+  announceVerseNumbers = true,
+  volume = 1,
+  onVerseStart,
+  onPlaybackStateChange,
+  onComplete,
+  onError,
+}) {
+  if (!isOnlineTextToSpeechSupported()) {
+    throw new Error('Online audio is not available in this browser.');
+  }
+
+  const queue = Array.isArray(verses)
+    ? verses.filter((verse) => typeof verse?.text === 'string' && verse.text.trim())
+    : [];
+  const synthesis = window.speechSynthesis;
+  let cancelled = false;
+  let paused = false;
+  let currentUtterance = null;
+
+  function fail(error) {
+    if (cancelled) return;
+    cancelled = true;
+    synthesis.cancel();
+    onError?.(error?.message || error || 'Online audio playback failed.');
+  }
+
+  function playAt(index) {
+    if (cancelled) return;
+    const verse = queue[index];
+    if (!verse) {
+      cancelled = true;
+      onComplete?.();
+      return;
+    }
+
+    const utterance = new window.SpeechSynthesisUtterance(
+      buildVerseText({
+        verse,
+        index,
+        bookName,
+        chapter,
+        announceChapterNumbers,
+        announceVerseNumbers,
+      })
+    );
+    utterance.rate = rate;
+    utterance.volume = Math.max(0, Math.min(Number(volume), 1));
+    utterance.onstart = () => {
+      if (cancelled) return;
+      onVerseStart?.(verse.verse);
+      onPlaybackStateChange?.('playing');
+    };
+    utterance.onend = () => {
+      if (cancelled) return;
+      playAt(index + 1);
+    };
+    utterance.onerror = (event) => {
+      if (cancelled || event?.error === 'canceled' || event?.error === 'interrupted') return;
+      fail(new Error('Online audio playback failed.'));
+    };
+
+    currentUtterance = utterance;
+    try {
+      synthesis.speak(utterance);
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  if (!queue.length) {
+    onComplete?.();
+    return () => {};
+  }
+
+  playAt(0);
+
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    synthesis.cancel();
+    currentUtterance = null;
+  };
+
+  cleanup.setVolume = (nextVolume) => {
+    if (currentUtterance) {
+      currentUtterance.volume = Math.max(0, Math.min(Number(nextVolume), 1));
+    }
+  };
+  cleanup.pause = () => {
+    if (cancelled || paused) return false;
+    paused = true;
+    synthesis.pause();
+    onPlaybackStateChange?.('paused');
+    return true;
+  };
+  cleanup.resume = () => {
+    if (cancelled || !paused) return false;
+    paused = false;
+    synthesis.resume();
     onPlaybackStateChange?.('playing');
     return true;
   };

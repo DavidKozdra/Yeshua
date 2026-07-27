@@ -14,7 +14,11 @@ import {
   getPreviousBibleChapter,
 } from '../utils/bibleNavigation';
 import {
+  isOnlineTextToSpeechSupported,
   isOfflineTextToSpeechSupported,
+  isTextToSpeechSupported,
+  isOfflineVoiceInstalled,
+  speakChapterOnline,
   speakChapterOffline,
 } from '../utils/offlineTts';
 import { useAppSettings } from '../hooks/useAppSettings';
@@ -118,11 +122,11 @@ export function ReadAloudProvider({ children }) {
   }, []);
 
   const playTarget = useCallback(async function playTarget(target, options = {}) {
-    if (!isOfflineTextToSpeechSupported()) {
+    if (!isTextToSpeechSupported()) {
       setState({
         ...IDLE_STATE,
         status: 'error',
-        error: 'Offline audio is not available in this browser.',
+        error: 'Audio playback is not available in this browser.',
       });
       return false;
     }
@@ -197,10 +201,16 @@ export function ReadAloudProvider({ children }) {
       }
 
       const activeSettings = settingsRef.current;
-      const controller = speakChapterOffline({
+      // Prefer the installed local pack. Until the startup pack finishes (or
+      // if this browser cannot run it), keep read-aloud available through the
+      // browser voice service instead.
+      const offlineReady = isOfflineTextToSpeechSupported() && await isOfflineVoiceInstalled();
+      const speakChapter = offlineReady || !isOnlineTextToSpeechSupported()
+        ? speakChapterOffline
+        : speakChapterOnline;
+      const controller = speakChapter({
         bookName: book.name,
         chapter: target.chapter,
-        translationLabel: translation.abbreviation,
         verses: remainingVerses,
         rate: activeSettings.textToSpeechRate,
         announceChapterNumbers: activeSettings.announceChapterNumbers,
@@ -382,7 +392,7 @@ export function ReadAloudProvider({ children }) {
       isPlaying: state.status === 'playing',
       isPaused: state.status === 'paused',
       isLoading: state.status === 'loading',
-      supported: isOfflineTextToSpeechSupported(),
+      supported: isTextToSpeechSupported(),
       volume,
       start: playTarget,
       pause,

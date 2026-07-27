@@ -3,9 +3,14 @@ import { Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 import WeeklyReadingReminderManager from './components/WeeklyReadingReminderManager';
 import { getTranslationById } from './utils/bibleData';
-import { getAllDownloadedTranslations, getTranslationMeta } from './utils/db';
+import { getTranslationMeta } from './utils/db';
 import { queueTranslationInstall, resolveInstallableTranslationId } from './utils/api';
 import { DEFAULT_TRANSLATION_ID } from './utils/translationConfig';
+import {
+  installOfflineVoice,
+  isOfflineTextToSpeechSupported,
+  isOfflineVoiceInstalled,
+} from './utils/offlineTts';
 import { useAppSettings } from './hooks/useAppSettings';
 import { applyDisplayPreferences } from './utils/displayPreferences';
 import { ReadAloudProvider } from './components/ReadAloudProvider';
@@ -25,28 +30,37 @@ function ensureOfflineLibrary() {
   if (startupDownloadPromise) return startupDownloadPromise;
 
   startupDownloadPromise = (async () => {
-    const downloadedTranslations = await getAllDownloadedTranslations();
-    if (downloadedTranslations.length > 0) return;
-
     const translationId = resolveInstallableTranslationId(DEFAULT_TRANSLATION_ID);
-    if (!translationId) return;
+    if (translationId) {
+      const meta = await getTranslationMeta(translationId);
+      const translation = getTranslationById(translationId);
 
-    const meta = await getTranslationMeta(translationId);
-    if (meta?.isComplete) return;
+      if (!meta?.isComplete) {
+        console.log(`[Yeshua] Installing ${translation?.abbreviation || translationId.toUpperCase()} for offline use...`);
+        try {
+          const result = await queueTranslationInstall(translationId, { reason: 'startup' });
+          console.log(
+            `[Yeshua] ${(translation?.abbreviation || translationId.toUpperCase())} install complete (${result.completedChapters}/${result.totalChapters} chapters)`
+          );
+        } catch (err) {
+          console.warn(
+            `[Yeshua] ${(translation?.abbreviation || translationId.toUpperCase())} auto-install failed:`,
+            err.message
+          );
+        }
+      }
+    }
 
-    const translation = getTranslationById(translationId);
+    // The voice pack follows the default Bible install so first launch can
+    // finish provisioning the complete offline reading experience in order.
+    if (!isOfflineTextToSpeechSupported() || await isOfflineVoiceInstalled()) return;
 
-    console.log(`[Yeshua] Installing ${translation?.abbreviation || translationId.toUpperCase()} for offline use...`);
+    console.log('[Yeshua] Installing the offline audio pack...');
     try {
-      const result = await queueTranslationInstall(translationId, { reason: 'startup' });
-      console.log(
-        `[Yeshua] ${(translation?.abbreviation || translationId.toUpperCase())} install complete (${result.completedChapters}/${result.totalChapters} chapters)`
-      );
+      await installOfflineVoice();
+      console.log('[Yeshua] Offline audio pack installed.');
     } catch (err) {
-      console.warn(
-        `[Yeshua] ${(translation?.abbreviation || translationId.toUpperCase())} auto-install failed:`,
-        err.message
-      );
+      console.warn('[Yeshua] Offline audio pack auto-install failed:', err.message);
     }
   })();
 

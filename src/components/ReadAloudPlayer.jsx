@@ -23,7 +23,7 @@ export default function ReadAloudPlayer() {
     : player.isLoading
       ? player.offlineProgress != null
         ? `Installing offline voice... ${player.offlineProgress}%`
-        : `Preparing offline audio for ${reference}...`
+        : `Preparing audio for ${reference}...`
       : player.isPaused
         ? `${reference} paused${player.verse ? ` at verse ${player.verse}` : ''}.`
         : `Reading ${reference}${player.verse ? `, verse ${player.verse}` : ''}.`;
