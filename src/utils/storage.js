@@ -48,6 +48,11 @@ const VALID_TTS_RATES = new Set(TTS_RATE_OPTIONS.map((option) => option.value));
 const DEFAULT_HOLY_DAY_REMINDER_LEAD_DAYS = 2;
 const DEFAULT_THEME = getSystemThemePreference();
 
+// Bumped when a default changes in a way that should also reach existing installs.
+// Settings stored below this version are run through applySettingsMigrations once,
+// after which settingsVersion is persisted so the migration never repeats.
+const SETTINGS_VERSION = 1;
+
 const defaults = {
   fontSize: 16,
   lineHeight: 1.6,
@@ -65,8 +70,8 @@ const defaults = {
   enableBrowserNotifications: false,
   enableWeeklyReadingReminders: false,
   showVerseNumbers: true,
-  showWordsOfChristInRed: false,
-  useVerseRedLetterFallback: false,
+  showWordsOfChristInRed: true,
+  useVerseRedLetterFallback: true,
   oneVersePerLine: true,
   showGlobalSearchBar: true,
   enableHolyDayAwareness: true,
@@ -89,6 +94,7 @@ const defaults = {
   customTheme: CUSTOM_THEME_DEFAULT,
   customThemes: [],
   wordsOfChristColor: DEFAULT_WORDS_OF_CHRIST_COLOR,
+  settingsVersion: SETTINGS_VERSION,
 };
 
 function normalizeTextToSpeechRate(value) {
@@ -188,7 +194,33 @@ function resolveTheme(parsedSettings, normalizedCustomTheme) {
   return { theme, customThemes };
 }
 
-function normalizeSettings(parsedSettings = {}) {
+/**
+ * Brings settings stored by an older version up to the current defaults.
+ * @param {Object} parsedSettings The raw stored settings.
+ * @returns {Object} The settings with any pending migrations applied.
+ */
+function applySettingsMigrations(parsedSettings) {
+  const storedVersion =
+    typeof parsedSettings.settingsVersion === 'number' ? parsedSettings.settingsVersion : 0;
+
+  if (storedVersion >= SETTINGS_VERSION) return parsedSettings;
+
+  const migrated = { ...parsedSettings };
+
+  // v1: words of Christ in red, and the verse-level fallback that extends it to
+  // translations without word-level data, both became defaults. Enable them for
+  // existing installs so red letters show up everywhere, not just KJV/WEB.
+  if (storedVersion < 1) {
+    migrated.showWordsOfChristInRed = true;
+    migrated.useVerseRedLetterFallback = true;
+  }
+
+  migrated.settingsVersion = SETTINGS_VERSION;
+  return migrated;
+}
+
+function normalizeSettings(rawSettings = {}) {
+  const parsedSettings = applySettingsMigrations(rawSettings);
   const defaultTranslation = getTranslationById(parsedSettings.defaultTranslation)
     ? parsedSettings.defaultTranslation
     : DEFAULT_TRANSLATION_ID;
